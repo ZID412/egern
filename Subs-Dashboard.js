@@ -1,5 +1,5 @@
 /*
-ZID412 - Egern通用脚本小组件 - 机场订阅看板 v4.0.4
+ZID412 - Egern通用脚本小组件 - 机场订阅看板 v4.0.5
 支持可视化展示多个机场订阅的流量百分比、今日用量、剩余流量及套餐到期时间，汇总用量等
 适配桌面小中大组件、锁屏组件、桌面透明组件
 
@@ -709,7 +709,7 @@ function renderWidget(family, results, refreshAfter, style, spend) {
           // 「名字+百分比+⬆⬇数值」，宽度不够会被 minScale:0.72 压到底限，
           // 16pt 实际只渲染约 11.6pt（截图实测 31px vs 标题 40px，大 29%）。
           // 这里按 0.75 倍取整（16→12），与订阅名的实际渲染高度齐平。
-          nameSize: Math.max(11, Math.round(profile.nameSize * 0.75)),
+          nameSize: Math.max(11, Math.round(profile.nameSize * 0.875)),
           metaSize: profile.metaSize,
           iconSize: profile.icon,
           barHeight: SPEND_BAR_HEIGHT,
@@ -1132,7 +1132,7 @@ function sectionProfile(options) {
       icon: 16,
       nameSize: 16,
       percentSize: 16,
-      valueSize: 11,
+      valueSize: 12,
       metaSize: 10,
       progressHeight: 5,
       gapAfterHead: 2,
