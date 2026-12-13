@@ -1,5 +1,5 @@
 /*
-ZID412 - Egern通用脚本小组件 - 机场订阅看板 v4.0.3
+ZID412 - Egern通用脚本小组件 - 机场订阅看板 v4.0.4
 支持可视化展示多个机场订阅的流量百分比、今日用量、剩余流量及套餐到期时间，汇总用量等
 适配桌面小中大组件、锁屏组件、桌面透明组件
 
@@ -156,6 +156,8 @@ export default async function (ctx = {}) {
           span: SPEND_SHOW_DAYS,
           symbol: pickRandomSymbol(),
           accent: envText(ctx.env || {}, ["ACCENT5", "accent5"]) || ACCENT_5TH,
+          // 百分比口径：近 14 日消耗 ÷ 各订阅总量合计
+          quota: results.reduce((sum, item) => sum + Math.max(0, Number(item.total || 0)), 0),
         }
       : null;
 
@@ -691,21 +693,18 @@ function renderWidget(family, results, refreshAfter, style, spend) {
 
   const gap = compact ? 5 : isFive ? 4 : dense ? 6 : 8;
   const profile = sectionProfile({ compact, dense, count: results.length });
-  // v4.0.2：近 14 日消耗整块 —— 大尺寸且订阅数 <= 4 时插入。
-  // 4 个订阅时纵向只剩约 45pt，整块需 54pt，故收紧外围间距(6→3)、
-  // 文字行与柱图间距(4→2)、柱高(18→12)，合计省 14pt；标题字号不变。
-  // 3 个以内走原参数，输出与 v4.0.1 完全一致。
-  const spendTight = Boolean(spend) && results.length >= 4;
-  const spendPad = spendTight ? 3 : gap;
+  // v4.0.4：订阅块内间距由 5 收到 2，4 个订阅时重获 24pt 余量，
+  // 消耗块不再需要单独收紧 —— 3/4 个订阅统一 18pt 柱高。
   const spendBlock = spend
     ? [
-        spacer(spendPad),
+        spacer(gap),
         divider(palette),
-        spacer(spendPad),
+        spacer(gap),
         renderSpend(spend.series, palette, {
           span: spend.span,
           symbol: spend.symbol,
           accent: spend.accent,
+          quota: spend.quota,
           // 标题要跟订阅名「看上去」一样大：订阅名那一行挤着
           // 「名字+百分比+⬆⬇数值」，宽度不够会被 minScale:0.72 压到底限，
           // 16pt 实际只渲染约 11.6pt（截图实测 31px vs 标题 40px，大 29%）。
@@ -713,8 +712,7 @@ function renderWidget(family, results, refreshAfter, style, spend) {
           nameSize: Math.max(11, Math.round(profile.nameSize * 0.75)),
           metaSize: profile.metaSize,
           iconSize: profile.icon,
-          barHeight: spendTight ? 12 : SPEND_BAR_HEIGHT,
-          gapAfterTitle: spendTight ? 2 : 4,
+          barHeight: SPEND_BAR_HEIGHT,
         }),
       ]
     : [];
@@ -1137,8 +1135,8 @@ function sectionProfile(options) {
       valueSize: 11,
       metaSize: 10,
       progressHeight: 5,
-      gapAfterHead: 5,
-      gapAfterProgress: 5,
+      gapAfterHead: 2,
+      gapAfterProgress: 2,
     };
   }
 
@@ -1218,12 +1216,27 @@ function pickRandomSymbol() {
   return pool[Math.floor(Math.random() * pool.length)] || "sf-symbol:network";
 }
 
+// 近 14 日消耗占订阅总量的百分比：<1% 两位小数、<10% 一位小数、其余取整
+// 总量未知（0）时返回空字符串，标题后不追加百分比
+function formatSpendPercent(used, quota) {
+  const cap = Number(quota) || 0;
+  if (cap <= 0) return "";
+  const pct = (Number(used) || 0) / cap * 100;
+  if (!Number.isFinite(pct) || pct < 0) return "";
+  if (pct >= 10) return `${Math.round(pct)}%`;
+  if (pct >= 1) return `${pct.toFixed(1)}%`;
+  if (pct >= 0.01) return `${pct.toFixed(2)}%`;
+  // 低于 0.01% 时不显示「0.00%」，改成「<0.01%」，避免看起来像没消耗
+  return pct > 0 ? "<0.01%" : "0%";
+}
+
 // 近 14 日消耗整块：文字行 + 柱图
 function renderSpend(series, palette, options) {
   const total = series.reduce((sum, it) => sum + (Number(it.u) || 0), 0);
   const peak = series.reduce((max, it) => Math.max(max, Number(it.u) || 0), 0);
   const accent = options.accent || palette.accent;
   const barMax = options.barHeight || SPEND_BAR_HEIGHT;
+  const pctText = formatSpendPercent(total, options.quota);
 
   return {
     type: "stack",
@@ -1251,6 +1264,19 @@ function renderSpend(series, palette, options) {
             maxLines: 1,
             minScale: 0.72,
           },
+          // 百分比：紧跟在标题后面，用第五个订阅色。
+          // 口径 = 近14日消耗 ÷ 各订阅总量合计；总量为 0 时不显示。
+          ...(pctText
+            ? [
+                {
+                  type: "text",
+                  text: pctText,
+                  font: { size: options.nameSize, weight: "semibold" },
+                  textColor: accent,
+                  maxLines: 1,
+                },
+              ]
+            : []),
           { type: "spacer" },
           {
             type: "text",
