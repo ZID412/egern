@@ -1,5 +1,5 @@
 /*
-ZID412 - Egern通用脚本小组件 - 机场订阅看板 v4.0.1
+ZID412 - Egern通用脚本小组件 - 机场订阅看板 v4.0.2
 支持可视化展示多个机场订阅的流量百分比、今日用量、剩余流量及套餐到期时间，汇总用量等
 适配桌面小中大组件、锁屏组件、桌面透明组件
 
@@ -146,11 +146,11 @@ export default async function (ctx = {}) {
     return renderAccessoryRectangular(results, refreshAfter);
   }
 
-  // v4.0：近 14 日消耗只在大尺寸、且订阅数 <= 3 时展示（>3 时整段不渲染，底栏自动回到底部）
+  // v4.0：近 14 日消耗只在大尺寸、且订阅数 <= 4 时展示（>4 时整段不渲染，底栏自动回到底部）
   // 图标与订阅图标同池随机；颜色取第四个订阅的颜色（ACCENT4，未配置则用主题色第 4 位）
   const large = family === "systemLarge" || family === "systemExtraLarge";
   const spend =
-    large && results.length <= 3
+    large && results.length <= 4
       ? {
           series: buildSpendSeries(ctx, results, SPEND_SHOW_DAYS),
           span: SPEND_SHOW_DAYS,
@@ -691,12 +691,17 @@ function renderWidget(family, results, refreshAfter, style, spend) {
 
   const gap = compact ? 5 : isFive ? 4 : dense ? 6 : 8;
   const profile = sectionProfile({ compact, dense, count: results.length });
-  // v4.0：近 14 日消耗整块 —— 仅大尺寸且订阅数 <= 3 时插入（更多订阅没有纵向余量）
+  // v4.0.2：近 14 日消耗整块 —— 大尺寸且订阅数 <= 4 时插入。
+  // 4 个订阅时纵向只剩约 45pt，整块需 54pt，故收紧外围间距(6→3)、
+  // 文字行与柱图间距(4→2)、柱高(18→12)，合计省 14pt；标题字号不变。
+  // 3 个以内走原参数，输出与 v4.0.1 完全一致。
+  const spendTight = Boolean(spend) && results.length >= 4;
+  const spendPad = spendTight ? 3 : gap;
   const spendBlock = spend
     ? [
-        spacer(gap),
+        spacer(spendPad),
         divider(palette),
-        spacer(gap),
+        spacer(spendPad),
         renderSpend(spend.series, palette, {
           span: spend.span,
           symbol: spend.symbol,
@@ -707,7 +712,8 @@ function renderWidget(family, results, refreshAfter, style, spend) {
           nameSize: Math.max(12, profile.nameSize - 1),
           metaSize: profile.metaSize,
           iconSize: profile.icon,
-          barHeight: SPEND_BAR_HEIGHT,
+          barHeight: spendTight ? 12 : SPEND_BAR_HEIGHT,
+          gapAfterTitle: spendTight ? 2 : 4,
         }),
       ]
     : [];
@@ -1221,7 +1227,7 @@ function renderSpend(series, palette, options) {
   return {
     type: "stack",
     direction: "column",
-    gap: 4,
+    gap: options.gapAfterTitle == null ? 4 : options.gapAfterTitle,
     children: [
       {
         type: "stack",
