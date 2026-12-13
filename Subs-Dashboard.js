@@ -1,5 +1,5 @@
 /*
-ZID412 - Egern通用脚本小组件 - 机场订阅看板 v4.0.2
+ZID412 - Egern通用脚本小组件 - 机场订阅看板 v4.0.3
 支持可视化展示多个机场订阅的流量百分比、今日用量、剩余流量及套餐到期时间，汇总用量等
 适配桌面小中大组件、锁屏组件、桌面透明组件
 
@@ -60,8 +60,8 @@ const SCHEDULE_BUDGET_MS = 7000;
 const SPEND_HISTORY_DAYS = 30;
 const SPEND_SHOW_DAYS = 14;
 const SPEND_BAR_HEIGHT = 18;
-// 第四个订阅的默认主题色（与 collectAccounts 里 accents[3] 保持一致）
-const ACCENT_4TH = "#FFB800";
+// 第五个订阅的默认主题色（与 collectAccounts 里 accents[4] 保持一致）
+const ACCENT_5TH = "#FF6B6B";
 
 // 1. 定义可供随机抽取的 SF Symbols 图标池
 const RANDOM_SYMBOL_POOL = [
@@ -147,7 +147,7 @@ export default async function (ctx = {}) {
   }
 
   // v4.0：近 14 日消耗只在大尺寸、且订阅数 <= 4 时展示（>4 时整段不渲染，底栏自动回到底部）
-  // 图标与订阅图标同池随机；颜色取第四个订阅的颜色（ACCENT4，未配置则用主题色第 4 位）
+  // 图标与订阅图标同池随机；颜色取第五个订阅的颜色（ACCENT5，未配置则用主题色第 5 位）
   const large = family === "systemLarge" || family === "systemExtraLarge";
   const spend =
     large && results.length <= 4
@@ -155,7 +155,7 @@ export default async function (ctx = {}) {
           series: buildSpendSeries(ctx, results, SPEND_SHOW_DAYS),
           span: SPEND_SHOW_DAYS,
           symbol: pickRandomSymbol(),
-          accent: envText(ctx.env || {}, ["ACCENT4", "accent4"]) || ACCENT_4TH,
+          accent: envText(ctx.env || {}, ["ACCENT5", "accent5"]) || ACCENT_5TH,
         }
       : null;
 
@@ -706,10 +706,11 @@ function renderWidget(family, results, refreshAfter, style, spend) {
           span: spend.span,
           symbol: spend.symbol,
           accent: spend.accent,
-          // 标题比订阅名小 1pt：订阅名那一行挤着「名字+百分比+⬆⬇数值」，
-          // 会被 minScale 自动缩到约 15pt（实测字形 39px vs 标题 42px），
-          // 这里减 1pt 才能和订阅名视觉齐平。
-          nameSize: Math.max(12, profile.nameSize - 1),
+          // 标题要跟订阅名「看上去」一样大：订阅名那一行挤着
+          // 「名字+百分比+⬆⬇数值」，宽度不够会被 minScale:0.72 压到底限，
+          // 16pt 实际只渲染约 11.6pt（截图实测 31px vs 标题 40px，大 29%）。
+          // 这里按 0.75 倍取整（16→12），与订阅名的实际渲染高度齐平。
+          nameSize: Math.max(11, Math.round(profile.nameSize * 0.75)),
           metaSize: profile.metaSize,
           iconSize: profile.icon,
           barHeight: spendTight ? 12 : SPEND_BAR_HEIGHT,
