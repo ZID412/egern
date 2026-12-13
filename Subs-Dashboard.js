@@ -709,7 +709,7 @@ function renderWidget(family, results, refreshAfter, style, spend) {
           // 「名字+百分比+⬆⬇数值」，宽度不够会被 minScale:0.72 压到底限，
           // 16pt 实际只渲染约 11.6pt（截图实测 31px vs 标题 40px，大 29%）。
           // 这里按 0.75 倍取整（16→12），与订阅名的实际渲染高度齐平。
-          nameSize: Math.max(11, Math.round(profile.nameSize * 0.875)),
+          nameSize: Math.max(11, Math.round(profile.nameSize * 0.75)),
           metaSize: profile.metaSize,
           iconSize: profile.icon,
           barHeight: SPEND_BAR_HEIGHT,
@@ -1132,7 +1132,7 @@ function sectionProfile(options) {
       icon: 16,
       nameSize: 16,
       percentSize: 16,
-      valueSize: 12,
+      valueSize: 11,
       metaSize: 10,
       progressHeight: 5,
       gapAfterHead: 2,
@@ -1258,7 +1258,7 @@ function renderSpend(series, palette, options) {
           },
           {
             type: "text",
-            text: `近${options.span}日流量消耗`,
+            text: `近${options.span}日消耗`,
             font: { size: options.nameSize, weight: "semibold" },
             textColor: palette.text,
             maxLines: 1,
