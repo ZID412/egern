@@ -1,5 +1,5 @@
 /*
-ZID412 - Egern通用脚本小组件 - 机场订阅看板 v3.5.8
+ZID412 - Egern通用脚本小组件 - 机场订阅看板 v4.0.0
 支持可视化展示多个机场订阅的流量百分比、今日用量、剩余流量及套餐到期时间，汇总用量等
 适配桌面小中大组件、锁屏组件、桌面透明组件
 
@@ -54,6 +54,14 @@ const MAX_RENEW_GAP_MS = 400 * 24 * 60 * 60 * 1000;
 // 导致 0:00 的基线写不进 storage。这里把每账号的请求预算压到 7s，
 // 配合并发执行，保证整批能在时限内收口，宁可少抓一个也别整批被杀。
 const SCHEDULE_BUDGET_MS = 7000;
+
+// v4.0：近 N 日流量消耗
+// 存储保留 HISTORY 天，画面只取最近 SHOW 天 —— 多存一倍是为了以后改窗口不用重新积累。
+const SPEND_HISTORY_DAYS = 30;
+const SPEND_SHOW_DAYS = 14;
+const SPEND_BAR_HEIGHT = 18;
+// 第四个订阅的默认主题色（与 collectAccounts 里 accents[3] 保持一致）
+const ACCENT_4TH = "#FFB800";
 
 // 1. 定义可供随机抽取的 SF Symbols 图标池
 const RANDOM_SYMBOL_POOL = [
@@ -138,7 +146,20 @@ export default async function (ctx = {}) {
     return renderAccessoryRectangular(results, refreshAfter);
   }
 
-  return renderWidget(family, results, refreshAfter, style);
+  // v4.0：近 14 日消耗只在大尺寸、且订阅数 <= 3 时展示（>3 时整段不渲染，底栏自动回到底部）
+  // 图标与订阅图标同池随机；颜色取第四个订阅的颜色（ACCENT4，未配置则用主题色第 4 位）
+  const large = family === "systemLarge" || family === "systemExtraLarge";
+  const spend =
+    large && results.length <= 3
+      ? {
+          series: buildSpendSeries(ctx, results, SPEND_SHOW_DAYS),
+          span: SPEND_SHOW_DAYS,
+          symbol: pickRandomSymbol(),
+          accent: envText(ctx.env || {}, ["ACCENT4", "accent4"]) || ACCENT_4TH,
+        }
+      : null;
+
+  return renderWidget(family, results, refreshAfter, style, spend);
 }
 
 function normalizeFamily(value) {
@@ -637,7 +658,7 @@ function withParam(url, key, value) {
   return `${base}${base.includes("?") ? "&" : "?"}${key}=${encodeURIComponent(value)}${fragment}`;
 }
 
-function renderWidget(family, results, refreshAfter, style) {
+function renderWidget(family, results, refreshAfter, style, spend) {
   const compact = family === "systemMedium";
   const small = family === "systemSmall";
   const dense = !small && results.length >= 3;
@@ -669,6 +690,24 @@ function renderWidget(family, results, refreshAfter, style) {
       : [16, 18, 14, 18];
 
   const gap = compact ? 5 : isFive ? 4 : dense ? 6 : 8;
+  const profile = sectionProfile({ compact, dense, count: results.length });
+  // v4.0：近 14 日消耗整块 —— 仅大尺寸且订阅数 <= 3 时插入（更多订阅没有纵向余量）
+  const spendBlock = spend
+    ? [
+        spacer(gap),
+        divider(palette),
+        spacer(gap),
+        renderSpend(spend.series, palette, {
+          span: spend.span,
+          symbol: spend.symbol,
+          accent: spend.accent,
+          nameSize: profile.nameSize,
+          metaSize: profile.metaSize,
+          iconSize: profile.icon,
+          barHeight: SPEND_BAR_HEIGHT,
+        }),
+      ]
+    : [];
 
   return {
     type: "widget",
@@ -681,6 +720,7 @@ function renderWidget(family, results, refreshAfter, style) {
       divider(palette),
       spacer(gap),
       ...interleaveSections(results, palette, { compact, dense, count: results.length }),
+      ...spendBlock,
       ...(family === "systemLarge" || family === "systemExtraLarge"
         ? [spacer(gap), divider(palette), spacer(gap), renderFooter(results, palette)]
         : []),
@@ -1135,6 +1175,107 @@ function renderProgress(value, accent, palette, height) {
   };
 }
 
+// v4.0：近 N 日消耗 —— 按日期把各账号的日用量求和
+// 今日取本次算出的 todayUsed（storage 的 days 里不含今天），往日取各账号的 daily.days
+function buildSpendSeries(ctx, results, span) {
+  const now = new Date();
+  const dates = [];
+  for (let i = span - 1; i >= 0; i--) {
+    dates.push(todayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)));
+  }
+  const totals = new Map(dates.map((d) => [d, 0]));
+  const today = todayKey(now);
+
+  for (const item of results) {
+    if (totals.has(today)) {
+      totals.set(today, totals.get(today) + Math.max(0, Number(item.todayUsed || 0)));
+    }
+    const daily = readJSON(ctx, storageKey(item, "daily"), null);
+    if (!daily || typeof daily !== "object" || Array.isArray(daily)) continue;
+    if (!Array.isArray(daily.days)) continue;
+    for (const it of daily.days) {
+      if (!it || typeof it.d !== "string" || !totals.has(it.d)) continue;
+      totals.set(it.d, totals.get(it.d) + Math.max(0, Number(it.u) || 0));
+    }
+  }
+
+  return dates.map((d) => ({ d, u: totals.get(d) || 0 }));
+}
+
+// 与订阅图标同池随机抽取（每次重绘都换，和账号图标一个来源）
+function pickRandomSymbol() {
+  const pool = RANDOM_SYMBOL_POOL;
+  return pool[Math.floor(Math.random() * pool.length)] || "sf-symbol:network";
+}
+
+// 近 14 日消耗整块：文字行 + 柱图
+function renderSpend(series, palette, options) {
+  const total = series.reduce((sum, it) => sum + (Number(it.u) || 0), 0);
+  const peak = series.reduce((max, it) => Math.max(max, Number(it.u) || 0), 0);
+  const accent = options.accent || palette.accent;
+  const barMax = options.barHeight || SPEND_BAR_HEIGHT;
+
+  return {
+    type: "stack",
+    direction: "column",
+    gap: 4,
+    children: [
+      {
+        type: "stack",
+        direction: "row",
+        alignItems: "center",
+        gap: 6,
+        children: [
+          {
+            type: "image",
+            src: options.symbol || "sf-symbol:chart.bar.fill",
+            width: options.iconSize,
+            height: options.iconSize,
+            color: accent,
+          },
+          {
+            type: "text",
+            text: `近${options.span}日流量消耗`,
+            font: { size: options.nameSize, weight: "semibold" },
+            textColor: palette.text,
+            maxLines: 1,
+            minScale: 0.72,
+          },
+          { type: "spacer" },
+          {
+            type: "text",
+            text: `${formatBytes(total)} 日均${formatBytes(total / options.span)}`,
+            font: { size: options.metaSize, weight: "medium", family: "Menlo" },
+            textColor: accent,
+            maxLines: 1,
+            minScale: 0.7,
+          },
+        ],
+      },
+      {
+        type: "stack",
+        direction: "row",
+        alignItems: "end",
+        gap: 2,
+        height: barMax,
+        children: series.map((it) => {
+          const v = Number(it.u) || 0;
+          // 用量为 0 的日子留 2pt 矮桩，避免柱子凭空消失、格位错乱
+          const h = v > 0 && peak > 0 ? Math.max(2, Math.round((v / peak) * barMax)) : 2;
+          return {
+            type: "stack",
+            flex: 1,
+            height: h,
+            backgroundColor: v > 0 ? accent : palette.track,
+            borderRadius: 1.5,
+            children: [],
+          };
+        }),
+      },
+    ],
+  };
+}
+
 function renderFooter(results, palette) {
   const total = results.reduce(
     (sum, item) => {
@@ -1304,6 +1445,14 @@ function updateUsageHistory(ctx, account, used) {
   }
   const value = Number(used || 0);
 
+  // v4.0：近 14 日消耗的原始数据 —— 每天一条 { d: "YYYY-MM-DD", u: 当日用量 }
+  // 兼容旧数据：没有 days 字段当空数组（升级不清空、不报错）；脏条目直接丢掉。
+  let days = Array.isArray(daily && daily.days)
+    ? daily.days
+        .filter((it) => it && typeof it === "object" && typeof it.d === "string" && Number.isFinite(Number(it.u)))
+        .map((it) => ({ d: it.d, u: Math.max(0, Number(it.u)) }))
+    : [];
+
   // 机制四（修复版）：基线延迟锚定 + 防归零保护
   // baselineUsed 为 null 表示当天基线尚未锚定（当天首个观测值为 0，可能是重置日也可能是脏数据）。
   // 未锚定时不参与增量计算，等出现第一个有效非零用量再锚定，
@@ -1312,6 +1461,16 @@ function updateUsageHistory(ctx, account, used) {
   let nextDaily;
 
   if (!daily || daily.date !== today) {
+    // v4.0：跨天时先把「昨天」结算进 days —— 用本次观测的累计已用量减去昨天的基线，
+    // 比沿用上次渲染的 todayUsed 准：午夜到下次渲染之间的用量不会漏掉。
+    if (daily && daily.date && Number(daily.baselineUsed || 0) > 0) {
+      const prevUsed = Math.max(0, value - Number(daily.baselineUsed));
+      days = days
+        .filter((it) => it.d !== daily.date)
+        .concat({ d: daily.date, u: prevUsed })
+        .sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0));
+      if (days.length > SPEND_HISTORY_DAYS) days = days.slice(days.length - SPEND_HISTORY_DAYS);
+    }
     // 跨天：以当天首个有效观测值作为新基线；观测值为 0 时保持未锚定，今日用量按 0 处理
     baseline = value > 0 ? value : null;
     nextDaily = { date: today, baselineUsed: baseline, url: account.url };
@@ -1333,7 +1492,7 @@ function updateUsageHistory(ctx, account, used) {
   // 基线未锚定时不沿用昨日数据，今日用量按 0 处理
   const todayUsed = baseline !== null && value > baseline ? value - baseline : 0;
 
-  writeJSON(ctx, dailyKey, { ...nextDaily, todayUsed });
+  writeJSON(ctx, dailyKey, { ...nextDaily, todayUsed, days });
 
   return { todayUsed };
 }
